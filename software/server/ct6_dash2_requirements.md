@@ -27,7 +27,8 @@ Status: agreed 2026-11-20. **Implemented 2026-11-20/22** on branch `ct6_dash2`:
 - patch `0025` (2026-12-19): README section with screenshots;
 - patch `0026-ct6_dash2-raw-JSON-on-the-Live-tab.patch` (2026-12-28): raw JSON on the Live tab, and `ct6_db_store --json` / `ct6_app --json` (section 23);
 - patch `0027-ct6_dash2-peak-day-time-of-day-and-import-export.patch` (2026-12-28): peak day finder by time of day and import/export (section 24);
-- patch `0028-ct6_db_store-pretty-print-json-on-a-terminal.patch` (2026-12-28): `--json` output is indented on a terminal (section 23).
+- patch `0028-ct6_db_store-pretty-print-json-on-a-terminal.patch` (2026-12-28): `--json` output is indented on a terminal (section 23);
+- patch `0029-ct6_dash2-find-peak-kW.patch` (2026-12-28): peak kW as well as peak daily kWh (section 24).
 
 An earlier, different set of patches 0003–0006 (cost estimates with a fixed off-peak window only) was built and then removed on 2026-11-20 because it costed IOG daytime slots at peak. Patch 0011 brings costs back with the EV slot rule; see section 10.
 
@@ -495,5 +496,8 @@ A NiceGUI-based replacement dashboard for CT6 energy monitor data, providing fea
 - **Energy:** Net (default, largest in either direction), Import or Export. Import is a negative stored value, except on a grid CT set as "Import is positive".
 - **All day with Net** uses the original hour-table calculation, so its results are unchanged. Everything else uses half-hour energy from the minute table, over whole days from the start date to the stop date.
 - **Incomplete days** are ignored: every half-hour searched needs at least 15 minutes of data. Shorter gaps are filled with that half-hour's average. Only the searched part of the day matters.
+- **kWh / kW** (patch 0029, default kWh): kW finds the highest one-minute average power, with its date and time, for the same time of day and Net / Import / Export choices. Wanted for sizing a second house battery and its inverter.
+  - `half_hour_power()` gets the min/max of the minute table per half-hour in SQL, then the winning half-hour's minute rows give the exact minute. No day is ignored for missing data.
+  - With Outside off-peak and the EV rule on, half-hours next to a cheap EV slot are also left out if the EV drew any power in them, so a charge that overruns its slot isn't found as the peak.
 - The choices are remembered with the display settings.
 - **Tested** in Chrome on 49 days of simulated data; all six window results matched an independent calculation. 123 unit tests pass.
