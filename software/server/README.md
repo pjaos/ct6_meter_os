@@ -94,6 +94,12 @@ The costs are estimates. They may differ slightly from your electricity bill.
 The Live tab shows the latest readings from all your CT6 devices and plots the last 15 minutes. It updates every 2 seconds. The coloured dot beside
 each name shows if the device is still sending data.
 
+Select JSON beside a device to see the raw JSON messages received from it. These come from the ct6_db_store or ct6_app that is running, not from
+the database. If that is on a different computer to ct6_dash2
+
+- On the computer running ct6_db_store or ct6_app, set JSON_SERVER_ADDRESS to 0.0.0.0 using the -c command line option. There is no login, so only do this on a network you trust.
+- On the computer running ct6_dash2, set JSON_SERVER_ADDRESS to the address of the other computer using 'ct6_dash2 -c'.
+
 ![ct6_dash2 Live tab](images/ct6_dash2_live.png "ct6_dash2 Live tab")
 
 ## Daily and monthly energy

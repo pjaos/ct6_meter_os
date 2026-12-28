@@ -64,6 +64,7 @@ from lib.config import ConfigBase
 from lib.db_handler import DBHandler
 from lib.yview import YViewCollector, LocalYViewCollector, YView
 from lib.base_constants import BaseConstants
+from lib.json_stream import JSONStreamServer, print_json_stream, DEFAULT_ADDRESS, DEFAULT_PORT
 
 class CTDBClientConfig(ConfigBase):
     DEFAULT_CONFIG = {
@@ -73,6 +74,8 @@ class CTDBClientConfig(ConfigBase):
         ConfigBase.DB_USERNAME:                "",
         ConfigBase.DB_PASSWORD:                "",
         ConfigBase.CT6_DEVICE_DISCOVERY_INTERFACE: "",
+        ConfigBase.JSON_SERVER_ADDRESS: DEFAULT_ADDRESS,
+        ConfigBase.JSON_SERVER_PORT: DEFAULT_PORT,
     }
 
 class LockFile(object):
@@ -1013,6 +1016,7 @@ class CTAppServer(object):
         self._config                = config
         self._yViewCollector        = None
         self._dbHandler             = None
+        self._jsonServer            = None
         self._lockFile              = LockFile(CTAppServer.LOCK_FILE_NAME)
 
     def close(self):
@@ -1020,6 +1024,10 @@ class CTAppServer(object):
         if self._yViewCollector:
             self._yViewCollector.close(halt=True)
             self._yViewCollector = None
+
+        if self._jsonServer:
+            self._jsonServer.stop()
+            self._jsonServer = None
 
         if self._dbHandler:
             self._dbHandler.disconnect()
@@ -1037,6 +1045,14 @@ class CTAppServer(object):
             # Start running the local collector in a separate thread
             self._localYViewCollector = LocalYViewCollector(self._uio, self._options)
             self._localYViewCollector.setValidProductIDList(YViewCollector.VALID_PRODUCT_ID_LIST)
+
+            # Send the JSON messages received to any connected clients (E.G ct6_dash2 or ct6_db_store --json).
+            # This is registered first so that clients don't have to wait for the database to be updated.
+            self._jsonServer = JSONStreamServer(self._uio,
+                                                self._config.getAttr(CTDBClientConfig.JSON_SERVER_ADDRESS),
+                                                self._config.getAttr(CTDBClientConfig.JSON_SERVER_PORT))
+            self._jsonServer.start()
+            self._localYViewCollector.addDevListener(self._jsonServer)
 
             # Register the dBHandler as a listener for device data so that it can be
             # stored in the database.
@@ -1086,6 +1102,8 @@ def main():
         parser.add_argument("-a", "--all",          action='store_true', help="Select all messages rather than just those for the location.")
         parser.add_argument("--show",               action='store_true', help="Show the message data.")
 
+        parser.add_argument("--json",               action='store_true', help="Print the JSON messages that the ct6_db_store instance already running receives from CT6 units, one per line, until CTRL C is pressed. The database and the CT6 units are not accessed.")
+
         parser.add_argument("--show_dbs",           help="Show all the databases on the MySQL server.", action="store_true", default=False)
         parser.add_argument("--show_tables",        help="Show all the database tables for the configured database on the MySQL server.", action="store_true", default=False)
         parser.add_argument("--show_table_schema",  help="Show the schema of an SQL table.", action="store_true", default=False)
@@ -1106,6 +1124,10 @@ def main():
         BootManager.AddCmdArgs(parser)
 
         options = parser.parse_args()
+        json_out = sys.stdout
+        if options.json:
+            # Only JSON is sent to stdout so that it can be piped to another program.
+            sys.stdout = sys.stderr
         uio.enableDebug(options.debug)
         uio.logAll(True)
         uio.enableSyslog(options.enable_syslog, programName="ct6_db_store")
@@ -1120,6 +1142,11 @@ def main():
 
             if options.configure:
                 ctDBClientConfig.configure(editConfigMethod=ctDBClientConfig.edit)
+
+            elif options.json:
+                print_json_stream(ctDBClientConfig.getAttr(CTDBClientConfig.JSON_SERVER_ADDRESS),
+                                  ctDBClientConfig.getAttr(CTDBClientConfig.JSON_SERVER_PORT),
+                                  json_out)
 
             elif options.create_db:
                 mySQLDBClient.createDB()

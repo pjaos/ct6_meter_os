@@ -10,6 +10,7 @@
      dropped so the newest request always wins."""
 
 import asyncio
+import json
 import os
 import queue
 import threading
@@ -70,6 +71,7 @@ HELP_HEATPUMP = "A day is an on day when the heat pump CT's one minute average p
                 "threshold for at least the minimum run-time that day. On days in the cooling months count as " \
                 "cooling, other months as heating. Uses the minute data, so it covers the full history."
 LIVE_SECONDS = 2.0          # Live tab refresh period
+JSON_SECONDS = 1.0          # Refresh period of the raw JSON dialog
 LIVE_STATUS_COLOURS = {"ok": "text-positive", "stale": "text-warning", "offline": "text-negative"}
 
 # The ECharts default palette. Energy bars set colours explicitly (two series per CT)
@@ -1264,6 +1266,10 @@ class _ClientSession:
                             card.age = ui.label("").classes("text-sm ct6-sub")
                             ui.space()
                             card.stats = ui.label("").classes("text-sm ct6-sum")
+                            if self._gui.json_reader is not None:
+                                ui.button("JSON", icon="data_object", on_click=lambda _e, d=dev: self._show_json(d)) \
+                                  .props("flat dense no-caps size=sm") \
+                                  .tooltip("Show the raw JSON messages received from this CT6 device")
                         with ui.row().classes("w-full gap-6"):
                             for ct_number, name in dev.active_cts():
                                 with ui.column().classes("gap-0"):
@@ -1275,6 +1281,60 @@ class _ClientSession:
                         opts["grid"] = {"left": 60, "right": 20, "top": 30, "bottom": 25}
                         card.chart = ui.echart(opts).classes("w-full").style("height: 200px")
                     self._live_cards[dev.device_id] = card
+
+    def _show_json(self, dev):
+        """@brief Show the raw JSON messages from a device as they arrive. They come from the app
+                  collecting the data (ct6_db_store or ct6_app), not from the database."""
+        shown = {"msg": None}
+
+        def refresh():
+            if not dialog.value:
+                return
+            msg, error = self._gui.json_reader.get(dev.name, dev.hw_assy)
+            if pause.value:
+                return
+            if msg is not None and msg is not shown["msg"]:
+                shown["msg"] = msg
+                text.set_text(json.dumps(msg, indent=4, ensure_ascii=False))
+            msg = shown["msg"]
+            if msg is not None:
+                rx_time = msg.get("RX_TIME_SECS")
+                age = cd.format_age(max(0.0, time() - rx_time)) if isinstance(rx_time, (int, float)) else ""
+                status.set_text(f"Received {age}. {error or ''}")
+            else:
+                status.set_text(error or "Waiting for a message...")
+            status.classes(replace="text-sm " + ("text-negative" if error else "ct6-sub"))
+
+        with ui.dialog() as dialog, ui.card().classes("w-full q-pa-md").style("max-width: 760px"):
+            with ui.row().classes("w-full items-center gap-2"):
+                ui.label(f"Raw JSON - {dev.name}").classes("text-subtitle1 text-weight-bold")
+                ui.space()
+                pause = ui.checkbox("Pause").props("dense")
+                copy_btn = ui.button("Copy", icon="content_copy").props("flat dense no-caps")
+                ui.button(icon="close", on_click=dialog.close).props("flat round dense")
+            status = ui.label("Connecting...").classes("text-sm ct6-sub")
+            text = ui.label("").classes("w-full text-xs") \
+                     .style("white-space: pre; font-family: monospace; overflow: auto; height: 65vh")
+            text.classes(f"ct6-json-{text.id}")     # Found by class as NiceGUI's element IDs differ by version
+        # Copied by the browser itself: navigator.clipboard needs HTTPS (or localhost), this doesn't.
+        copy_btn.on("click", lambda: ui.notify("Copied", type="positive", timeout=1000), js_handler=f"""() => {{
+            const range = document.createRange();
+            range.selectNodeContents(document.querySelector('.ct6-json-{text.id}'));
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+            const ok = document.execCommand('copy');
+            sel.removeAllRanges();
+            if (ok) emit();
+        }}""")
+        with dialog:
+            timer = ui.timer(JSON_SECONDS, refresh)
+
+        def closed():
+            timer.cancel()
+            dialog.delete()
+        dialog.on("hide", closed)
+        dialog.open()
 
     def _build_device_panel(self, dt):
         dev_id = dt.device.device_id
@@ -1811,7 +1871,7 @@ class CT6Dash2GUI:
 
     def __init__(self, uio, options, data_source_factory, address, port, access_log_file=None,
                  version="", dark=True, login_manager=None, storage_path=None, storage_secret=None,
-                 settings_store=None):
+                 settings_store=None, json_reader=None):
         """@param uio A UIO instance.
            @param options The argparse options (uses maxpp, maxdp, negative, no_gui).
            @param data_source_factory A callable returning a new CT6DataSource (called once per job).
@@ -1823,7 +1883,8 @@ class CT6Dash2GUI:
            @param login_manager A ct6_dash2_auth.LoginManager to require a login, or None for no login.
            @param storage_path The folder NiceGUI keeps per-browser session data in.
            @param storage_secret The secret used to sign session cookies (required for login).
-           @param settings_store A ct6_tariff.SettingsStore holding the tariff and CT roles."""
+           @param settings_store A ct6_tariff.SettingsStore holding the tariff and CT roles.
+           @param json_reader A lib.json_stream.LatestJSONReader for the Live tab's JSON buttons, or None."""
         self.uio = uio
         self.options = options
         self.data_source_factory = data_source_factory
@@ -1836,6 +1897,7 @@ class CT6Dash2GUI:
         self.login_manager = login_manager
         self.storage_path = storage_path
         self.storage_secret = storage_secret
+        self.json_reader = json_reader
         self.settings_store = settings_store or tf.SettingsStore("ct6Dash2Settings.json")
         # With login, display settings are remembered per user in a file next to the settings file.
         self.user_prefs_file = up.UserPrefsFile(os.path.join(

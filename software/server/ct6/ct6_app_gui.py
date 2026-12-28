@@ -27,6 +27,7 @@ from bokeh.palettes import Category20_20
 
 from lib.base_constants import BaseConstants
 from lib.config import ConfigBase
+from lib.json_stream import DEFAULT_ADDRESS, DEFAULT_PORT
 
 from lib.yview import YView
 
@@ -794,7 +795,9 @@ class AppConfig(ConfigBase):
         ConfigBase.LOCAL_GUI_SERVER_ADDRESS: "0.0.0.0",
         ConfigBase.LOCAL_GUI_SERVER_PORT: 10000,
         ConfigBase.SERVER_LOGIN: False,
-        ConfigBase.SERVER_ACCESS_LOG_FILE: ""
+        ConfigBase.SERVER_ACCESS_LOG_FILE: "",
+        ConfigBase.JSON_SERVER_ADDRESS: DEFAULT_ADDRESS,
+        ConfigBase.JSON_SERVER_PORT: DEFAULT_PORT,
     }
 
     def _enter_storage_path(self):
@@ -853,6 +856,9 @@ class AppConfig(ConfigBase):
 
         elif key == ConfigBase.DB_USERNAME:
             self.inputStr(ConfigBase.DB_USERNAME, "Enter the database username", False)
+
+        elif key in (ConfigBase.JSON_SERVER_ADDRESS, ConfigBase.JSON_SERVER_PORT):
+            super().edit(key)
 
 
 class SQLite3DBClient(BaseConstants):

@@ -23,6 +23,8 @@ class ConfigBase(ConfigManager):
     SERVER_LOGIN                = "SERVER_LOGIN"
     SERVER_ACCESS_LOG_FILE      = "SERVER_ACCESS_LOG_FILE"
     CT6_DEVICE_DISCOVERY_INTERFACE = "CT6_DEVICE_DISCOVERY_INTERFACE"
+    JSON_SERVER_ADDRESS         = "JSON_SERVER_ADDRESS"     # See lib/json_stream.py
+    JSON_SERVER_PORT            = "JSON_SERVER_PORT"
 
     @staticmethod
     def GetTableSchema(tableSchemaString):
@@ -214,6 +216,17 @@ class ConfigBase(ConfigManager):
 
         elif key == ConfigBase.CT6_DEVICE_DISCOVERY_INTERFACE:
             self._enterDiscoveryInterface()
+
+        elif key == ConfigBase.JSON_SERVER_ADDRESS:
+            self._uio.info("The JSON server sends the messages received from CT6 units to other programs (E.G ct6_dash2).")
+            self._uio.info("127.0.0.1 = Only programs on this machine can connect.")
+            self._uio.info("0.0.0.0   = Programs on other machines can also connect. There is no login.")
+            self.inputStr(ConfigBase.JSON_SERVER_ADDRESS, "Enter the local IP address for the JSON server", False)
+            handled = True
+
+        elif key == ConfigBase.JSON_SERVER_PORT:
+            self.inputDecInt(ConfigBase.JSON_SERVER_PORT, "Enter the TCP port of the JSON server (default = 29341, 0 = disabled)", minValue=0, maxValue=65535)
+            handled = True
 
         if handled:
             self.store()

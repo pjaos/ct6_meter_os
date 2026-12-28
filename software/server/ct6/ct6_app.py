@@ -2,6 +2,7 @@
 # -*- coding: UTF-8 -*-
 
 import os
+import sys
 import argparse
 import sqlite3
 import threading
@@ -17,6 +18,7 @@ from p3lib.helper import logTraceBack
 
 from lib.config import ConfigBase
 from lib.yview import YViewCollector, LocalYViewCollector
+from lib.json_stream import JSONStreamServer, print_json_stream
 
 from ct6.ct6_dash_mgr import CRED_JSON_FILE
 
@@ -387,6 +389,13 @@ class AppServer(object):
         self._localYViewCollector = LocalYViewCollector(self._uio, self._options)
         self._localYViewCollector.setValidProductIDList(YViewCollector.VALID_PRODUCT_ID_LIST)
 
+        # Send the JSON messages received to any connected clients (E.G ct6_dash2 or ct6_app --json).
+        jsonServer = JSONStreamServer(self._uio,
+                                      self._config.getAttr(AppConfig.JSON_SERVER_ADDRESS),
+                                      self._config.getAttr(AppConfig.JSON_SERVER_PORT))
+        jsonServer.start()
+        self._localYViewCollector.addDevListener(jsonServer)
+
         # Register the dBHandler as a listener for device data so that it can be
         # stored in the database.
         self._localYViewCollector.addDevListener(db_client)
@@ -473,6 +482,7 @@ def main():
         parser.add_argument("--show_tables",        help="Show all the database tables.", action="store_true", default=False)
 
         parser.add_argument("-s", "--show",         help="Show CT6 JSON data received.", action="store_true", default=False)
+        parser.add_argument("--json",               help="Print the JSON messages that the ct6_app instance already running receives from CT6 units, one per line, until CTRL C is pressed. The database and the CT6 units are not accessed.", action="store_true", default=False)
         parser.add_argument("-i", "--include",      help="A comma separated list of IP addresses of CT6 units to include in the data collection. If omitted all CT6 units found are included.")
         parser.add_argument("-e", "--exclude",      help="A comma separated list of IP addresses of CT6 units to exclude from data collection.  If omitted no CT6 units are excluded.")
 
@@ -486,6 +496,10 @@ def main():
         BootManager.AddCmdArgs(parser)
 
         options = parser.parse_args()
+        json_out = sys.stdout
+        if options.json:
+            # Only JSON is sent to stdout so that it can be piped to another program.
+            sys.stdout = sys.stderr
         uio.enableDebug(options.debug)
         uio.logAll(True)
         uio.enableSyslog(options.syslog, programName="ct6")
@@ -500,6 +514,11 @@ def main():
 
             if options.configure:
                 app_config.configure(editConfigMethod=app_config.edit)
+
+            elif options.json:
+                print_json_stream(app_config.getAttr(AppConfig.JSON_SERVER_ADDRESS),
+                                  app_config.getAttr(AppConfig.JSON_SERVER_PORT),
+                                  json_out)
 
             else:
                 start_db_update = True

@@ -12,6 +12,7 @@ from p3lib.uio import UIO
 from p3lib.boot_manager import BootManager
 
 from lib.config import ConfigBase
+from lib.json_stream import LatestJSONReader, DEFAULT_ADDRESS, DEFAULT_PORT
 
 from ct6.ct6_data_source import (create_data_source_factory, default_sqlite_path,
                                   BACKEND_MYSQL, BACKEND_SQLITE, DB_BACKEND, SQLITE_DB_PATH)
@@ -48,7 +49,9 @@ class CT6Dash2Config(ConfigBase):
         ConfigBase.LOCAL_GUI_SERVER_ADDRESS:    "",
         ConfigBase.LOCAL_GUI_SERVER_PORT:       10001,
         ConfigBase.SERVER_ACCESS_LOG_FILE:      "",
-        ConfigBase.SERVER_LOGIN:                False
+        ConfigBase.SERVER_LOGIN:                False,
+        ConfigBase.JSON_SERVER_ADDRESS:         DEFAULT_ADDRESS,    # Where ct6_db_store or ct6_app is running
+        ConfigBase.JSON_SERVER_PORT:            DEFAULT_PORT
     }
     SECRET_FILENAME = "ct6Dash2.secret"         # Signs session cookies (created on first run, mode 0600)
     SETTINGS_FILENAME = "ct6Dash2Settings.json" # Tariff & CT roles (edited in the GUI)
@@ -82,6 +85,10 @@ class CT6Dash2Config(ConfigBase):
                     break
                 self._uio.error(f"{path} folder not found.")
                 self.addAttr(SQLITE_DB_PATH, previous)
+
+        elif key == ConfigBase.JSON_SERVER_ADDRESS:
+            self.inputStr(ConfigBase.JSON_SERVER_ADDRESS, "Enter the address of the machine running ct6_db_store or ct6_app "
+                                                          "(127.0.0.1 = this machine)", False)
 
         else:
             super().edit(key)
@@ -142,7 +149,9 @@ def main():
                                   login_manager=login_manager,
                                   storage_path=os.path.join(config_dir, CT6Dash2Config.STORAGE_FOLDER),
                                   storage_secret=load_or_create_secret(os.path.join(config_dir, CT6Dash2Config.SECRET_FILENAME)),
-                                  settings_store=SettingsStore(os.path.join(config_dir, CT6Dash2Config.SETTINGS_FILENAME)))
+                                  settings_store=SettingsStore(os.path.join(config_dir, CT6Dash2Config.SETTINGS_FILENAME)),
+                                  json_reader=LatestJSONReader(config.getAttr(ConfigBase.JSON_SERVER_ADDRESS),
+                                                               config.getAttr(ConfigBase.JSON_SERVER_PORT)))
                 gui.run()
 
     # If the program throws a system exit exception

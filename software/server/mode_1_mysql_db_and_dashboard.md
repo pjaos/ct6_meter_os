@@ -86,6 +86,22 @@ INFO:  Found device on 192.168.0.34
 The ct6_db_store is now storing data it receives from CT6 units. If multiple units are found they will be
 stored in different databases. The name of each database will be the configured name of the CT6 device.
 
+To see the JSON messages received from the CT6 units, leave ct6_db_store running and enter the following in another terminal window.
+
+```
+ct6_db_store --json
+```
+
+Each message is printed on one line until CTRL C is pressed. Only the JSON messages are sent to stdout, so the output can be piped to other programs,
+E.G to see the active power on CT1 of each unit
+
+```
+ct6_db_store --json | jq -c '[.UNIT_NAME, .CT1.PRMS]'
+```
+
+The messages are available on TCP port 29341. By default only programs on the same computer can connect. The JSON_SERVER_ADDRESS and JSON_SERVER_PORT
+configuration parameters (ct6_db_store -c) change this. Set the port to 0 to turn it off.
+
 
 # ct6_dash2 dashboard
 ct6_dash2 is a web dashboard for viewing the data saved from your CT6 devices. It reads either the sqlite
