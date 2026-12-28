@@ -30,7 +30,7 @@ from ct6 import ct6_dash2_auth as auth
 from ct6 import ct6_dash2_prefs as up
 
 from ct6 import ct6_data as cd
-from ct6.ct6_data import PlotType, PowerType, Polarity, Resolution, EnergyBucket, Compare
+from ct6.ct6_data import PlotType, PowerType, Polarity, Resolution, EnergyBucket, Compare, PeakWindow, PeakEnergy
 from ct6 import ct6_tariff as tf
 from ct6 import ct6_heatpump as hp
 from ct6 import ct6_selfuse as su
@@ -121,6 +121,16 @@ HELP_ZOOM = "When you zoom in on a plot (mouse wheel, slider or box zoom), re-re
 HELP_PEAK = "Find the day with the largest daily kWh value (+ve or -ve) for the selected CT port " \
             "between the selected start and stop dates/times. This can be used to gauge solar " \
             "panel performance/degradation over time."
+HELP_PEAK_WINDOW = "The time of day to search. Outside off-peak leaves out the off-peak window set in " \
+                   "'Tariff & CT roles'. If the EV charging rule is on there, it also leaves out the " \
+                   "half-hours outside the window that were cheap because the EV was charging. " \
+                   "From / to searches between two times, on the hour or half hour. If To is earlier than From " \
+                   "the period runs past midnight and counts towards the day it starts on. " \
+                   "The start and stop times above are only used for All day with Net."
+HELP_PEAK_ENERGY = "Net = import minus export, and finds the largest value in either direction, so on the grid CT " \
+                   "it may be your best export day. Import = only power drawn. Export = only power sent the " \
+                   "other way, which is normally how solar generation reads. If a CT is fitted the other way round, " \
+                   "Import and Export are swapped."
 
 SUMMARY_COLUMNS = [
     {"name": "sensor", "label": "Sensor", "field": "sensor", "align": "left"},
@@ -696,8 +706,56 @@ class _ClientSession:
         return {"ok": True, "warn": bool(warning), "summary": summary, "caveat": caveat,
                 "rows": tf.cost_table_rows(res, ev_name)}
 
+    def _cheap_ev_slots(self, ds, tariff, roles, start, stop):
+        """@brief Find the half-hours outside the off-peak window that are cheap because the EV was
+                  charging, using the same rule as the costs.
+           @return (set of half-hours, warning text or "")."""
+        if not tariff.ev_slots_offpeak:
+            return set(), ""
+        if roles.grid is None or roles.ev is None or \
+           any(r.device_id not in self._devices for r in (roles.grid, roles.ev)):
+            return set(), " Cheap EV charging was not left out as the grid or EV CT is not set or not found."
+        # Start a day early as the daily EV cap counts from midday to midday.
+        start -= timedelta(days=1)
+        cache = self._gui.half_hour_cache
+        grid = cache.half_hour_energy(ds, roles.grid.device_id, cd.act_watts_field(roles.grid.ct), start, stop)
+        ev = cache.half_hour_energy(ds, roles.ev.device_id, cd.act_watts_field(roles.ev.ct), start, stop)
+        grid_import = {s["slot"]: -s["neg_kwh"] if roles.grid_import_negative else s["pos_kwh"] for s in grid}
+        return tf.classify_ev_slots(ev, grid_import, tariff)[0], ""
+
+    def _find_window_peak(self, p):
+        """@brief Find the peak day for a time of day and/or import or export (worker thread).
+           @return The message to show."""
+        settings = self._gui.settings_store.load()
+        tariff, roles = settings.tariff, settings.roles
+        window, energy, device = p["window"], p["energy"], p["device"]
+        from_time, to_time = "00:00", "00:00"
+        if window == PeakWindow.OUTSIDE_OFFPEAK:
+            from_time, to_time = tariff.offpeak_end, tariff.offpeak_start
+        elif window == PeakWindow.CUSTOM:
+            from_time, to_time = p["from"], p["to"]
+        first, last = p["start"].date(), p["stop"].date()
+        start, stop = cd.window_datetimes(first, last, from_time, to_time)
+        excluded, warning = set(), ""
+        with self._gui.data_source_factory() as ds:
+            slots = self._gui.half_hour_cache.half_hour_energy(ds, device.device_id, p["column"], start, stop)
+            if window == PeakWindow.OUTSIDE_OFFPEAK:
+                excluded, warning = self._cheap_ev_slots(ds, tariff, roles, start, stop)
+        # Import is negative on a CT6 unless the grid CT has been set the other way round.
+        is_grid = roles.grid is not None and (roles.grid.device_id, roles.grid.ct) == (device.device_id, p["ct"])
+        import_negative = roles.grid_import_negative if is_grid else True
+        result = cd.peak_window_kwh(slots, first, last, from_time, to_time, energy, import_negative, excluded)
+        ev_count = 0
+        if result.peak_day is not None:
+            a, b = cd.window_datetimes(result.peak_day, result.peak_day, from_time, to_time)
+            ev_count = sum(1 for s in excluded if a <= s <= b)
+        return cd.peak_window_text(p["ct_name"], first, last, from_time, to_time, energy, result, ev_count) + warning
+
     def _worker_peak(self, post, p):
         try:
+            if p["window"] != PeakWindow.ALL_DAY or p["energy"] != PeakEnergy.NET:
+                post(MSG_PEAK_RESULT, message=self._find_window_peak(p))
+                return
             with self._gui.data_source_factory() as ds:
                 records = ds.daily_averages(p["device"].device_id, p["column"], p["start"], p["stop"])
             result = cd.peak_daily_kwh(records)
@@ -865,9 +923,24 @@ class _ClientSession:
         except ValueError as ex:
             self._peak_label.set_text(str(ex))
             return
+        window = PeakWindow(self._peak_window.value)
+        if window == PeakWindow.CUSTOM:
+            try:
+                cd.window_slots(self._peak_from.value, self._peak_to.value)
+            except ValueError as ex:
+                self._peak_label.set_text(str(ex))
+                return
         self._peak_label.set_text("Searching...")
-        self._start_job(self._worker_peak, {"device": dt.device, "ct_name": ct_name,
-                                            "column": column, "start": start, "stop": stop})
+        self._start_job(self._worker_peak, {"device": dt.device, "ct_name": ct_name, "column": column,
+                                            "ct": {n: i for i, n in dt.device.active_cts()}[ct_name],
+                                            "start": start, "stop": stop, "window": window,
+                                            "energy": PeakEnergy(self._peak_energy.value),
+                                            "from": str(self._peak_from.value).strip(),
+                                            "to": str(self._peak_to.value).strip()})
+
+    def _on_peak_window_change(self, e):
+        self._remember(up.PEAK_WINDOW, e.value)
+        self._peak_times.set_visibility(e.value == PeakWindow.CUSTOM.value)
 
     # ------------------------------------------------------------ widget updates
 
@@ -1840,8 +1913,30 @@ class _ClientSession:
                 self._peak_ct = ui.select([], label="CT Port").props("dense").classes("w-36")
                 peak_btn = ui.button("Find Peak Day", on_click=self._on_find_peak).props("no-caps dense")
                 self._help(HELP_PEAK)
+            with ui.row().classes("items-center gap-2 no-wrap"):
+                windows = [w.value for w in PeakWindow]
+                self._peak_window = ui.select(windows, label="Time of day",
+                                              value=self._valid_pref(up.PEAK_WINDOW, windows, PeakWindow.ALL_DAY.value),
+                                              on_change=self._on_peak_window_change).props("dense").classes("w-44")
+                self._help(HELP_PEAK_WINDOW)
+            with ui.row().classes("items-center gap-2 no-wrap") as self._peak_times:
+                self._peak_from = self._time_input("From")
+                self._peak_to = self._time_input("To")
+                # The default is all but the default off-peak window.
+                self._peak_from.value = self._prefs.get(up.PEAK_FROM) or tf.DEFAULT_OFFPEAK_END
+                self._peak_to.value = self._prefs.get(up.PEAK_TO) or tf.DEFAULT_OFFPEAK_START
+                self._peak_from.on_value_change(lambda e: self._remember(up.PEAK_FROM, e.value))
+                self._peak_to.on_value_change(lambda e: self._remember(up.PEAK_TO, e.value))
+            self._peak_times.set_visibility(self._peak_window.value == PeakWindow.CUSTOM.value)
+            with ui.row().classes("items-center gap-1 no-wrap"):
+                energies = [x.value for x in PeakEnergy]
+                self._peak_energy = ui.toggle(energies,
+                                              value=self._valid_pref(up.PEAK_ENERGY, energies, PeakEnergy.NET.value),
+                                              on_change=lambda e: self._remember(up.PEAK_ENERGY, e.value)) \
+                                      .props("no-caps dense")
+                self._help(HELP_PEAK_ENERGY)
             self._peak_label = ui.label("").classes("text-sm whitespace-normal")
-            self._controls += [peak_btn]
+            self._controls += [peak_btn, self._peak_window, self._peak_energy]
 
             ui.separator()
             where = "for your login" if self._prefs.per_user else "in this browser"

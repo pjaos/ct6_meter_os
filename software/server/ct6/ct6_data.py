@@ -639,6 +639,127 @@ def peak_daily_kwh(day_records):
     return PeakDayResult(peak_day, peak_kwh, total, incomplete)
 
 
+class PeakWindow(Enum):
+    """@brief The part of each day searched by the peak day finder."""
+    ALL_DAY = "All day"
+    OUTSIDE_OFFPEAK = "Outside off-peak"
+    CUSTOM = "From / to"
+
+
+class PeakEnergy(Enum):
+    """@brief The energy used by the peak day finder."""
+    NET = "Net"
+    IMPORT = "Import"
+    EXPORT = "Export"
+
+
+SLOTS_PER_DAY = 48
+SLOT_MINUTES = 30
+PEAK_MIN_SLOT_MINUTES = 15      # A half-hour with fewer minutes of data makes its day incomplete
+
+
+def _slot_index(hhmm, label):
+    """@return The number of the half-hour (0-47) starting at HH:MM."""
+    try:
+        t = datetime.strptime(str(hhmm).strip(), "%H:%M")
+    except ValueError:
+        raise ValueError(f"The {label} time must be HH:MM.")
+    if t.minute % SLOT_MINUTES:
+        raise ValueError(f"The {label} time must be on the hour or half hour.")
+    return t.hour * 2 + t.minute // SLOT_MINUTES
+
+
+def window_slots(from_time, to_time):
+    """@brief Get the half-hours in a time of day window.
+       @param from_time HH:MM, the start of the window.
+       @param to_time HH:MM, the end of the window. If this is before from_time the window crosses midnight.
+       @return A list of (day_offset, slot_index), where day_offset is 1 for half-hours after midnight
+               in a window that crosses it. Equal times (e.g. 00:00 to 00:00) are a full 24 hours.
+       @raise ValueError if a time is not valid."""
+    first, end = _slot_index(from_time, "From"), _slot_index(to_time, "To")
+    if end <= first:
+        end += SLOTS_PER_DAY
+    return [divmod(i, SLOTS_PER_DAY) for i in range(first, end)]
+
+
+def window_datetimes(start_day, stop_day, from_time, to_time):
+    """@return (start, stop) datetimes covering the window on each day from start_day to stop_day."""
+    slots = window_slots(from_time, to_time)
+
+    def dt(day, slot):
+        offset, index = slot
+        return datetime.combine(day + timedelta(days=offset), datetime.min.time()) \
+            + timedelta(minutes=index * SLOT_MINUTES)
+    return dt(start_day, slots[0]), dt(stop_day, slots[-1]) + timedelta(minutes=SLOT_MINUTES, seconds=-1)
+
+
+def peak_window_kwh(slot_records, start_day, stop_day, from_time, to_time, energy, import_negative=True,
+                    exclude=()):
+    """@brief Find the day with the most energy in a time of day window.
+              Each window belongs to the day it starts on. A day with missing data is ignored: every
+              half-hour needs at least PEAK_MIN_SLOT_MINUTES minutes, and a few missing minutes are
+              filled with the half-hour's average.
+       @param slot_records half_hour_energy() dicts.
+       @param start_day The first day (date).
+       @param stop_day The last day (date).
+       @param from_time HH:MM
+       @param to_time HH:MM
+       @param energy A PeakEnergy. For NET, the largest value in either direction is found.
+       @param import_negative True if import power is negative on this CT (CT6 default).
+       @param exclude Half-hours (datetimes) to leave out, e.g. cheap EV charging slots.
+       @return A PeakDayResult. For NET peak_kwh is positive for import and negative for export."""
+    by_slot = {r["slot"]: r for r in slot_records}
+    slots = window_slots(from_time, to_time)
+    peak_day = peak_kwh = None
+    total = incomplete = 0
+    day = start_day
+    while day <= stop_day:
+        midnight = datetime.combine(day, datetime.min.time())
+        wanted = [midnight + timedelta(days=offset, minutes=index * SLOT_MINUTES) for offset, index in slots]
+        wanted = [s for s in wanted if s not in exclude]
+        found = [by_slot[s] for s in wanted if s in by_slot]
+        day += timedelta(days=1)
+        if not found:
+            continue            # No data (as ct6_dash, not counted as an incomplete day)
+        total += 1
+        if len(found) < len(wanted) or any(r["minutes"] < PEAK_MIN_SLOT_MINUTES for r in found):
+            incomplete += 1
+            continue
+        pos = neg = 0.0
+        for r in found:
+            # More than 30 minutes is possible when the clocks go back, that is not scaled.
+            scale = max(1.0, SLOT_MINUTES / r["minutes"])
+            pos += r["pos_kwh"] * scale
+            neg -= r["neg_kwh"] * scale
+        imported, exported = (neg, pos) if import_negative else (pos, neg)
+        kwh = {PeakEnergy.IMPORT: imported, PeakEnergy.EXPORT: exported}.get(energy, imported - exported)
+        if peak_kwh is None or abs(kwh) > abs(peak_kwh):
+            peak_kwh, peak_day = kwh, midnight.date()
+    return PeakDayResult(peak_day, peak_kwh, total, incomplete)
+
+
+def peak_window_text(ct_name, start_day, stop_day, from_time, to_time, energy, result, ev_excluded=0):
+    """@return The peak day message for a time of day window and/or import or export energy.
+       @param ev_excluded The number of cheap EV charging half-hours left out on the peak day."""
+    window = "" if from_time == to_time else f" {from_time}-{to_time}"
+    if result.peak_day is None:
+        return f"{ct_name}: No days with complete data{f' for{window}' if window else ''} found between " \
+               f"{start_day} and {stop_day}."
+    if energy != PeakEnergy.NET and result.peak_kwh < 0.005:
+        other = PeakEnergy.EXPORT if energy == PeakEnergy.IMPORT else PeakEnergy.IMPORT
+        return f"{ct_name}: No {energy.value.lower()}{window} found between {start_day} and {stop_day}. " \
+               f"Try {other.value} if this CT is fitted the other way round."
+    kind = energy.value.lower()
+    if energy == PeakEnergy.NET:
+        kind = "net import" if result.peak_kwh >= 0 else "net export"
+    text = f"{ct_name}: Peak {kind}{window} = {abs(result.peak_kwh):.2f} kWh on {result.peak_day}."
+    if ev_excluded:
+        text += f" ({ev_excluded} cheap EV charging half-hour{'s' if ev_excluded != 1 else ''} left out that day)"
+    if result.incomplete_days > 0:
+        text += f" ({result.incomplete_days} of {result.total_days} day(s) ignored due to incomplete data)"
+    return text
+
+
 def peak_result_text(ct_name, start_dt, stop_dt, result):
     """@return The peak day message shown to the user (same text as ct6_dash)."""
     start_s = start_dt.strftime("%Y-%m-%d")
