@@ -30,7 +30,8 @@ from ct6 import ct6_dash2_auth as auth
 from ct6 import ct6_dash2_prefs as up
 
 from ct6 import ct6_data as cd
-from ct6.ct6_data import PlotType, PowerType, Polarity, Resolution, EnergyBucket, Compare, PeakWindow, PeakEnergy
+from ct6.ct6_data import PlotType, PowerType, Polarity, Resolution, EnergyBucket, Compare, PeakWindow, PeakEnergy, \
+    PeakUnit
 from ct6 import ct6_tariff as tf
 from ct6 import ct6_heatpump as hp
 from ct6 import ct6_selfuse as su
@@ -71,6 +72,7 @@ HELP_HEATPUMP = "A day is an on day when the heat pump CT's one minute average p
                 "threshold for at least the minimum run-time that day. On days in the cooling months count as " \
                 "cooling, other months as heating. Uses the minute data, so it covers the full history."
 LIVE_SECONDS = 2.0          # Live tab refresh period
+EV_DRAWING_KWH = 0.01       # More EV energy than this in a half-hour is more than the charger's standby power
 JSON_SECONDS = 1.0          # Refresh period of the raw JSON dialog
 LIVE_STATUS_COLOURS = {"ok": "text-positive", "stale": "text-warning", "offline": "text-negative"}
 
@@ -121,12 +123,14 @@ HELP_ZOOM = "When you zoom in on a plot (mouse wheel, slider or box zoom), re-re
 HELP_PEAK = "Find the day with the largest daily kWh value (+ve or -ve) for the selected CT port " \
             "between the selected start and stop dates/times. This can be used to gauge solar " \
             "panel performance/degradation over time."
+HELP_PEAK_UNIT = "kWh = the day with the most energy. kW = the highest power, and when it was. This is the " \
+                 "highest one minute average, so spikes lasting a few seconds read lower than their true peak."
 HELP_PEAK_WINDOW = "The time of day to search. Outside off-peak leaves out the off-peak window set in " \
                    "'Tariff & CT roles'. If the EV charging rule is on there, it also leaves out the " \
                    "half-hours outside the window that were cheap because the EV was charging. " \
                    "From / to searches between two times, on the hour or half hour. If To is earlier than From " \
                    "the period runs past midnight and counts towards the day it starts on. " \
-                   "The start and stop times above are only used for All day with Net."
+                   "The start and stop times above are only used for All day with Net and kWh."
 HELP_PEAK_ENERGY = "Net = import minus export, and finds the largest value in either direction, so on the grid CT " \
                    "it may be your best export day. Import = only power drawn. Export = only power sent the " \
                    "other way, which is normally how solar generation reads. If a CT is fitted the other way round, " \
@@ -706,9 +710,12 @@ class _ClientSession:
         return {"ok": True, "warn": bool(warning), "summary": summary, "caveat": caveat,
                 "rows": tf.cost_table_rows(res, ev_name)}
 
-    def _cheap_ev_slots(self, ds, tariff, roles, start, stop):
+    def _cheap_ev_slots(self, ds, tariff, roles, start, stop, edges=False):
         """@brief Find the half-hours outside the off-peak window that are cheap because the EV was
                   charging, using the same rule as the costs.
+           @param edges If True also include the half-hour before and after if the EV was drawing any power.
+                        A charge running a few seconds over is too little energy to matter in kWh, but
+                        would otherwise be found as the peak kW.
            @return (set of half-hours, warning text or "")."""
         if not tariff.ev_slots_offpeak:
             return set(), ""
@@ -721,7 +728,12 @@ class _ClientSession:
         grid = cache.half_hour_energy(ds, roles.grid.device_id, cd.act_watts_field(roles.grid.ct), start, stop)
         ev = cache.half_hour_energy(ds, roles.ev.device_id, cd.act_watts_field(roles.ev.ct), start, stop)
         grid_import = {s["slot"]: -s["neg_kwh"] if roles.grid_import_negative else s["pos_kwh"] for s in grid}
-        return tf.classify_ev_slots(ev, grid_import, tariff)[0], ""
+        cheap = tf.classify_ev_slots(ev, grid_import, tariff)[0]
+        if edges:
+            half_hour = timedelta(minutes=30)
+            drawing = {s["slot"] for s in ev if abs(s["pos_kwh"] + s["neg_kwh"]) >= EV_DRAWING_KWH}
+            cheap |= drawing & {s + d for s in cheap for d in (-half_hour, half_hour)}
+        return cheap, ""
 
     def _find_window_peak(self, p):
         """@brief Find the peak day for a time of day and/or import or export (worker thread).
@@ -737,13 +749,23 @@ class _ClientSession:
         first, last = p["start"].date(), p["stop"].date()
         start, stop = cd.window_datetimes(first, last, from_time, to_time)
         excluded, warning = set(), ""
-        with self._gui.data_source_factory() as ds:
-            slots = self._gui.half_hour_cache.half_hour_energy(ds, device.device_id, p["column"], start, stop)
-            if window == PeakWindow.OUTSIDE_OFFPEAK:
-                excluded, warning = self._cheap_ev_slots(ds, tariff, roles, start, stop)
         # Import is negative on a CT6 unless the grid CT has been set the other way round.
         is_grid = roles.grid is not None and (roles.grid.device_id, roles.grid.ct) == (device.device_id, p["ct"])
         import_negative = roles.grid_import_negative if is_grid else True
+        with self._gui.data_source_factory() as ds:
+            if window == PeakWindow.OUTSIDE_OFFPEAK:
+                excluded, warning = self._cheap_ev_slots(ds, tariff, roles, start, stop, edges=p["unit"] == PeakUnit.KW)
+            if p["unit"] == PeakUnit.KW:
+                powers = ds.half_hour_power(device.device_id, p["column"], start, stop)
+                slot = cd.peak_window_power(powers, first, last, from_time, to_time, energy, import_negative, excluded)
+                when = watts = None
+                if slot is not None:
+                    rows = ds.read_rows(device.device_id, slot, slot + timedelta(minutes=30, microseconds=-1),
+                                        Resolution.MIN)
+                    when, watts = cd.peak_minute(rows, p["column"], energy, import_negative)
+                return cd.peak_power_text(p["ct_name"], first, last, from_time, to_time, energy, when, watts,
+                                          bool(excluded)) + warning
+            slots = self._gui.half_hour_cache.half_hour_energy(ds, device.device_id, p["column"], start, stop)
         result = cd.peak_window_kwh(slots, first, last, from_time, to_time, energy, import_negative, excluded)
         ev_count = 0
         if result.peak_day is not None:
@@ -753,7 +775,7 @@ class _ClientSession:
 
     def _worker_peak(self, post, p):
         try:
-            if p["window"] != PeakWindow.ALL_DAY or p["energy"] != PeakEnergy.NET:
+            if p["window"] != PeakWindow.ALL_DAY or p["energy"] != PeakEnergy.NET or p["unit"] != PeakUnit.KWH:
                 post(MSG_PEAK_RESULT, message=self._find_window_peak(p))
                 return
             with self._gui.data_source_factory() as ds:
@@ -762,7 +784,7 @@ class _ClientSession:
             post(MSG_PEAK_RESULT, message=cd.peak_result_text(p["ct_name"], p["start"], p["stop"], result))
         except Exception:
             self._uio.errorException()
-            post(MSG_PEAK_RESULT, message="An error occurred while searching for the peak daily kWh value.")
+            post(MSG_PEAK_RESULT, message="An error occurred while searching for the peak value.")
 
     # ------------------------------------------------------------ GUI actions
 
@@ -935,6 +957,7 @@ class _ClientSession:
                                             "ct": {n: i for i, n in dt.device.active_cts()}[ct_name],
                                             "start": start, "stop": stop, "window": window,
                                             "energy": PeakEnergy(self._peak_energy.value),
+                                            "unit": PeakUnit(self._peak_unit.value),
                                             "from": str(self._peak_from.value).strip(),
                                             "to": str(self._peak_to.value).strip()})
 
@@ -1908,7 +1931,13 @@ class _ClientSession:
             self._controls += [self._resolution, self._power_type, self._polarity, self._gaps, self._compare]
 
             ui.separator()
-            ui.label("Peak daily kWh").classes("text-sm ct6-sub")
+            with ui.row().classes("items-center gap-2 no-wrap"):
+                ui.label("Peak").classes("text-sm ct6-sub")
+                units = [u.value for u in PeakUnit]
+                self._peak_unit = ui.toggle(units, value=self._valid_pref(up.PEAK_UNIT, units, PeakUnit.KWH.value),
+                                            on_change=lambda e: self._remember(up.PEAK_UNIT, e.value)) \
+                                    .props("no-caps dense")
+                self._help(HELP_PEAK_UNIT)
             with ui.row().classes("items-center gap-2 no-wrap"):
                 self._peak_ct = ui.select([], label="CT Port").props("dense").classes("w-36")
                 peak_btn = ui.button("Find Peak Day", on_click=self._on_find_peak).props("no-caps dense")
@@ -1936,7 +1965,7 @@ class _ClientSession:
                                       .props("no-caps dense")
                 self._help(HELP_PEAK_ENERGY)
             self._peak_label = ui.label("").classes("text-sm whitespace-normal")
-            self._controls += [peak_btn, self._peak_window, self._peak_energy]
+            self._controls += [peak_btn, self._peak_window, self._peak_energy, self._peak_unit]
 
             ui.separator()
             where = "for your login" if self._prefs.per_user else "in this browser"

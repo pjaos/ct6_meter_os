@@ -129,6 +129,7 @@ monthly totals. Days are shown as heating or cooling depending on the month. You
 ## Other features
 - Download CSV saves the data you are viewing to a file that can be opened in a spreadsheet.
 - Find Peak Day finds the day with the highest kWh for a CT, either used or generated. You can limit it to part of the day, E.G outside your cheap rate period, and to import or export only.
+  Select kW to find the highest power instead, and when it was.
 - Gaps in the data are shown as breaks in the plot lines.
 - Your display settings are remembered the next time you open the dashboard.
 - A login can be required. Set SERVER_LOGIN using 'ct6_dash2 -c' and add users with the ct6_dash_mgr app.

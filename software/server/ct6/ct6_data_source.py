@@ -53,6 +53,12 @@ class CT6DataSource(ABC):
                    neg_kwh (energy from negative readings, <= 0), ordered by slot."""
 
     @abstractmethod
+    def half_hour_power(self, device_id, column, start_dt, stop_dt):
+        """@brief Get the lowest and highest one minute average power in each half-hour, using the
+                  minute resolution table. Used to find the peak kW.
+           @return A list of dicts with slot (datetime, start of the half-hour), min_w and max_w."""
+
+    @abstractmethod
     def period_energy(self, device_id, columns, start_dt, stop_dt, bucket):
         """@brief Total power columns per day or month using the minute resolution table.
                   Each minute row counts as one minute at that power.
@@ -240,6 +246,14 @@ class MySQLDataSource(CT6DataSource):
             r["neg_kwh"] = float(r["neg_kwh"] or 0.0)
         return rows
 
+    def half_hour_power(self, device_id, column, start_dt, stop_dt):
+        column = _check_column(column)
+        slot = f"DATE_SUB({TIMESTAMP}, INTERVAL MOD(MINUTE({TIMESTAMP}), 30) * 60 + SECOND({TIMESTAMP}) SECOND)"
+        sql = f"SELECT {slot} AS slot, MIN({column}) AS min_w, MAX({column}) AS max_w " \
+              f"FROM {_quote_name(device_id)}.{BaseConstants.MINUTE_RES_DB_DATA_TABLE_NAME} " \
+              f"WHERE {TIMESTAMP} BETWEEN %s AND %s GROUP BY slot ORDER BY slot"
+        return [r for r in self._query(sql, (start_dt, stop_dt)) if r["min_w"] is not None]
+
     def period_energy(self, device_id, columns, start_dt, stop_dt, bucket):
         if bucket == EnergyBucket.MONTH:
             period = f"DATE_SUB(DATE({TIMESTAMP}), INTERVAL DAYOFMONTH({TIMESTAMP}) - 1 DAY)"
@@ -413,6 +427,18 @@ class SQLiteDataSource(CT6DataSource):
             r["minutes"] = int(r["minutes"] or 0)
             r["neg_kwh"] = float(r["neg_kwh"] or 0.0)
         return rows
+
+    def half_hour_power(self, device_id, column, start_dt, stop_dt):
+        column = _check_column(column)
+        slot = f"SUBSTR({TIMESTAMP}, 1, 14) || CASE WHEN CAST(SUBSTR({TIMESTAMP}, 15, 2) AS INTEGER) < 30 " \
+               f"THEN '00:00' ELSE '30:00' END"
+        sql = f"SELECT {slot} AS slot, MIN({column}) AS min_w, MAX({column}) AS max_w " \
+              f"FROM {BaseConstants.MINUTE_RES_DB_DATA_TABLE_NAME} " \
+              f"WHERE {TIMESTAMP} BETWEEN ? AND ? GROUP BY slot ORDER BY slot"
+        rows = self._query(device_id, sql, (self._ts_text(start_dt), self._ts_text(stop_dt)))
+        for r in rows:
+            r["slot"] = self._parse_ts(r["slot"])
+        return [r for r in rows if r["min_w"] is not None]
 
     def period_energy(self, device_id, columns, start_dt, stop_dt, bucket):
         period = f"DATE({TIMESTAMP}, 'start of month')" if bucket == EnergyBucket.MONTH else f"DATE({TIMESTAMP})"

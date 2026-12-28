@@ -106,3 +106,33 @@ def test_text():
     assert "Try Export" in cd.peak_window_text("Solar", D1, D1, "05:30", "23:30", PeakEnergy.IMPORT, none)
     empty = cd.PeakDayResult(None, None, 0, 0)
     assert "for 05:30-23:30 found" in cd.peak_window_text("Solar", D1, D1, "05:30", "23:30", PeakEnergy.IMPORT, empty)
+
+
+POWERS = [{"slot": datetime(2026, 11, 2, 2, 0), "min_w": -14000.0, "max_w": -300.0},   # Overnight charging
+          {"slot": datetime(2026, 11, 3, 14, 0), "min_w": -7500.0, "max_w": -200.0},   # EV slot
+          {"slot": datetime(2026, 11, 3, 18, 30), "min_w": -4200.0, "max_w": -900.0},
+          {"slot": datetime(2026, 11, 4, 12, 0), "min_w": -100.0, "max_w": 5000.0}]    # Solar export
+
+
+@pytest.mark.parametrize("frm,to,energy,kw,expected", [
+    ("00:00", "00:00", PeakEnergy.NET, {}, POWERS[0]),
+    ("23:30", "05:30", PeakEnergy.IMPORT, {}, None),        # Belongs to the night before the first day
+    ("05:30", "23:30", PeakEnergy.IMPORT, {}, POWERS[1]),
+    ("05:30", "23:30", PeakEnergy.IMPORT, {"exclude": {POWERS[1]["slot"]}}, POWERS[2]),
+    ("05:30", "23:30", PeakEnergy.NET, {"exclude": {POWERS[1]["slot"]}}, POWERS[3]),
+    ("05:30", "23:30", PeakEnergy.EXPORT, {}, POWERS[3]),
+    ("05:30", "23:30", PeakEnergy.IMPORT, {"import_negative": False}, POWERS[3])])
+def test_peak_power_half_hour(frm, to, energy, kw, expected):
+    slot = cd.peak_window_power(POWERS, D1, D3, frm, to, energy, **kw)
+    assert slot == (expected["slot"] if expected else None)
+
+
+def test_peak_minute_and_text():
+    rows = [{"TIMESTAMP": datetime(2026, 11, 3, 18, 30 + i), "W": w} for i, w in enumerate((-900.0, -4200.0, 300.0, None))]
+    when, watts = cd.peak_minute(rows, "W", PeakEnergy.NET)
+    assert (when.minute, watts) == (31, 4200.0)
+    assert cd.peak_minute(rows, "W", PeakEnergy.EXPORT)[1] == 300.0
+    text = cd.peak_power_text("Grid", D1, D3, "05:30", "23:30", PeakEnergy.IMPORT, when, watts, True)
+    assert text == "Grid: Peak import 05:30-23:30 = 4.20 kW at 18:31 on 2026-11-03 (1 minute average). " \
+                   "Cheap EV charging half-hours were left out."
+    assert "No data" in cd.peak_power_text("Grid", D1, D3, "05:30", "23:30", PeakEnergy.NET, None, None)

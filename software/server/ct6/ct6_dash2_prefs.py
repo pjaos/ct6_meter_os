@@ -31,10 +31,12 @@ PEAK_WINDOW = "peak_window"     # Peak day finder: time of day, from/to times an
 PEAK_FROM = "peak_from"
 PEAK_TO = "peak_to"
 PEAK_ENERGY = "peak_energy"
+PEAK_UNIT = "peak_unit"         # kWh or kW
 
 DEFAULTS = {TAB: None, PRESET: "Today", RESOLUTION: None, POWER_TYPE: None, POLARITY: None, PLOT_TYPE: None,
             BUCKET: None, KWH_BAR_OPEN: False, HP_BAR_OPEN: False, SHOW_GAPS: True, DARK_THEME: None,
-            COMPARE: None, ZOOM_REFINE: True, PEAK_WINDOW: None, PEAK_FROM: None, PEAK_TO: None, PEAK_ENERGY: None}
+            COMPARE: None, ZOOM_REFINE: True, PEAK_WINDOW: None, PEAK_FROM: None, PEAK_TO: None, PEAK_ENERGY: None,
+            PEAK_UNIT: None}
 STORAGE_PREFIX = "pref_"        # Key prefix in app.storage.user
 
 

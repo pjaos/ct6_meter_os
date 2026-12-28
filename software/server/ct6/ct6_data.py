@@ -653,6 +653,12 @@ class PeakEnergy(Enum):
     EXPORT = "Export"
 
 
+class PeakUnit(Enum):
+    """@brief What the peak day finder looks for."""
+    KWH = "kWh"         # The day with the most energy
+    KW = "kW"           # The highest power (one minute average)
+
+
 SLOTS_PER_DAY = 48
 SLOT_MINUTES = 30
 PEAK_MIN_SLOT_MINUTES = 15      # A half-hour with fewer minutes of data makes its day incomplete
@@ -736,6 +742,62 @@ def peak_window_kwh(slot_records, start_day, stop_day, from_time, to_time, energ
         if peak_kwh is None or abs(kwh) > abs(peak_kwh):
             peak_kwh, peak_day = kwh, midnight.date()
     return PeakDayResult(peak_day, peak_kwh, total, incomplete)
+
+
+def _import_export_net(w, energy, import_negative):
+    """@return The import or export power (never negative), or the net power (positive = import)."""
+    net = -w if import_negative else w
+    return {PeakEnergy.IMPORT: max(net, 0.0), PeakEnergy.EXPORT: max(-net, 0.0)}.get(energy, net)
+
+
+def peak_window_power(slot_powers, start_day, stop_day, from_time, to_time, energy, import_negative=True,
+                      exclude=()):
+    """@brief Find the half-hour holding the highest one minute average power in a time of day window.
+       @param slot_powers half_hour_power() dicts.
+       The other parameters are as peak_window_kwh().
+       @return The start of the half-hour (datetime), or None if there's no data."""
+    first, last = window_datetimes(start_day, stop_day, from_time, to_time)
+    times = {index for _, index in window_slots(from_time, to_time)}
+    best_slot, best = None, -1.0
+    for r in slot_powers:
+        slot = r["slot"]
+        if not first <= slot <= last or slot.hour * 2 + slot.minute // SLOT_MINUTES not in times or slot in exclude:
+            continue
+        w = max(abs(_import_export_net(float(r[k]), energy, import_negative)) for k in ("min_w", "max_w"))
+        if w > best:
+            best_slot, best = slot, w
+    return best_slot
+
+
+def peak_minute(rows, column, energy, import_negative=True):
+    """@brief Find the minute with the highest power.
+       @param rows Minute resolution rows.
+       @return (datetime, watts). For NET watts is positive for import and negative for export."""
+    powers = [(r[TIMESTAMP], _import_export_net(float(r[column]), energy, import_negative))
+              for r in rows if r.get(column) is not None]
+    return max(powers, key=lambda p: abs(p[1]))
+
+
+def peak_power_text(ct_name, start_day, stop_day, from_time, to_time, energy, when, watts, ev_excluded=False):
+    """@return The message for the highest power found.
+       @param when The time of the peak minute, or None if there's no data.
+       @param watts As returned by peak_minute().
+       @param ev_excluded True if cheap EV charging half-hours were left out."""
+    window = "" if from_time == to_time else f" {from_time}-{to_time}"
+    if when is None:
+        return f"{ct_name}: No data{f' for{window}' if window else ''} found between {start_day} and {stop_day}."
+    if energy != PeakEnergy.NET and watts < 5:
+        other = PeakEnergy.EXPORT if energy == PeakEnergy.IMPORT else PeakEnergy.IMPORT
+        return f"{ct_name}: No {energy.value.lower()}{window} found between {start_day} and {stop_day}. " \
+               f"Try {other.value} if this CT is fitted the other way round."
+    kind = energy.value.lower()
+    if energy == PeakEnergy.NET:
+        kind = "net import" if watts >= 0 else "net export"
+    text = f"{ct_name}: Peak {kind}{window} = {abs(watts) / 1000:.2f} kW at {when:%H:%M} on {when.date()} " \
+           "(1 minute average)."
+    if ev_excluded:
+        text += " Cheap EV charging half-hours were left out."
+    return text
 
 
 def peak_window_text(ct_name, start_day, stop_day, from_time, to_time, energy, result, ev_excluded=0):

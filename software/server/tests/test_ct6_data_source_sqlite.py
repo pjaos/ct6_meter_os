@@ -66,6 +66,12 @@ class TestSQLiteDataSource(unittest.TestCase):
         self.ds.close()
         self.tmp.cleanup()
 
+    def test_half_hour_power(self):
+        rows = self.ds.half_hour_power(self.house, "CT1_ACT_WATTS", datetime(2026, 11, 20), datetime(2026, 11, 20, 23, 59, 59, 999999))
+        self.assertEqual(rows, [{"slot": datetime(2026, 11, 20, 0, 0), "min_w": 1200.0, "max_w": 1200.0},
+                                {"slot": datetime(2026, 11, 20, 12, 0), "min_w": -600.0, "max_w": -600.0},
+                                {"slot": datetime(2026, 11, 20, 23, 30), "min_w": 60.0, "max_w": 60.0}])
+
     def test_half_hour_energy_minutes(self):
         rows = self.ds.half_hour_energy(self.house, "CT1_ACT_WATTS", datetime(2026, 11, 19), datetime(2026, 11, 21))
         self.assertEqual([(r["slot"], r["minutes"]) for r in rows],
