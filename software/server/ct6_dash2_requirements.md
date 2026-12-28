@@ -26,7 +26,8 @@ Status: agreed 2026-11-20. **Implemented 2026-11-20/22** on branch `ct6_dash2`:
 - patch `0024-ct6_dash2-fix-message-too-large-when-zooming-in-on-a.patch`: fix for "message too large" when zooming in on a big plot, and keep the data when there's nothing finer (section 22);
 - patch `0025` (2026-12-19): README section with screenshots;
 - patch `0026-ct6_dash2-raw-JSON-on-the-Live-tab.patch` (2026-12-28): raw JSON on the Live tab, and `ct6_db_store --json` / `ct6_app --json` (section 23);
-- patch `0027-ct6_dash2-peak-day-time-of-day-and-import-export.patch` (2026-12-28): peak day finder by time of day and import/export (section 24).
+- patch `0027-ct6_dash2-peak-day-time-of-day-and-import-export.patch` (2026-12-28): peak day finder by time of day and import/export (section 24);
+- patch `0028-ct6_db_store-pretty-print-json-on-a-terminal.patch` (2026-12-28): `--json` output is indented on a terminal (section 23).
 
 An earlier, different set of patches 0003–0006 (cost estimates with a fixed off-peak window only) was built and then removed on 2026-11-20 because it costed IOG daytime slots at peak. Patch 0011 brings costs back with the EV slot rule; see section 10.
 
@@ -482,7 +483,7 @@ A NiceGUI-based replacement dashboard for CT6 energy monitor data, providing fea
 - **Why this design:** the raw JSON isn't stored in the database, and `ct6_dash2` must not poll the CT6 units itself: in the firmware each AYT reply restarts the unit's averaging, so a second poller would take readings away from the collector. The user suggested having a second `ct6_db_store` instance print what the running one receives.
 - **Collector side** (`ct6_db_store` and `ct6_app`): a TCP server sends each message received to every connected client, one JSON object per line (as sent by the unit, plus `RX_TIME_SECS`). Config `JSON_SERVER_ADDRESS` (default 127.0.0.1, i.e. this machine only; there is no login) and `JSON_SERVER_PORT` (default 29341, 0 = off).
   - It never blocks data collection: one thread and a 50-message queue per client, dropping the oldest; at most 20 clients; if the port can't be opened it warns once and keeps retrying.
-- **`ct6_db_store --json` / `ct6_app --json`:** print the messages to stdout until CTRL C; everything else goes to stderr. Doesn't use the lock file, database or CT6 units. Waits for the collector and reconnects.
+- **`ct6_db_store --json` / `ct6_app --json`:** print the messages to stdout until CTRL C; everything else goes to stderr. On a terminal the JSON is indented to be easy to read; piped or redirected, it's one message per line (patch 0028). Doesn't use the lock file, database or CT6 units. Waits for the collector and reconnects.
 - **`ct6_dash2`:** a JSON button on each Live tab card opens a window with that device's latest message (refreshed every second), its age, Pause and Copy. Devices are matched by `UNIT_NAME`, then `ASSY`. One connection is shared by all browsers and closed 10 s after the last window is closed.
 - **Tested** with simulated units, MariaDB and `ct6_app`'s SQLite, and in Chrome over plain HTTP by IP address (Copy avoids `navigator.clipboard`, which needs HTTPS). Not tested with real CT6 units.
 - **Known issue, not changed:** `_updateMetaTable()` in `ct6_db_store` uses one 60 s timer for all devices, so with several units a unit's CT names may be slow to appear or update.
