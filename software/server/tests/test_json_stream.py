@@ -124,10 +124,17 @@ def test_disabled_port():
     assert msg is None and "disabled" in error
 
 
-def test_print_json_stream(server):
+@pytest.mark.parametrize("terminal", [False, True])
+def test_print_json_stream(server, terminal):
     class Out(io.StringIO):
+        flushes = 0
+
+        def isatty(self):
+            return terminal
+
         def flush(self):
-            if self.getvalue().count("\n") >= 2:
+            self.flushes += 1
+            if self.flushes == 2:
                 raise KeyboardInterrupt
     out = Out()
 
@@ -142,7 +149,10 @@ def test_print_json_stream(server):
     server.hear(_msg(n=1))
     server.hear(_msg(n=2))
     t.join(5)
-    assert [json.loads(x)["CT1"]["PRMS"] for x in out.getvalue().splitlines()] == [-1, -2]
+    if terminal:
+        assert out.getvalue() == "".join(json.dumps(_msg(n=n), indent=4, ensure_ascii=False) + "\n" for n in (1, 2))
+    else:
+        assert [json.loads(x)["CT1"]["PRMS"] for x in out.getvalue().splitlines()] == [-1, -2]
 
 
 def test_reader_matches_name_then_assy_and_disconnects_when_idle(server, monkeypatch):

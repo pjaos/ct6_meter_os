@@ -1102,7 +1102,7 @@ def main():
         parser.add_argument("-a", "--all",          action='store_true', help="Select all messages rather than just those for the location.")
         parser.add_argument("--show",               action='store_true', help="Show the message data.")
 
-        parser.add_argument("--json",               action='store_true', help="Print the JSON messages that the ct6_db_store instance already running receives from CT6 units, one per line, until CTRL C is pressed. The database and the CT6 units are not accessed.")
+        parser.add_argument("--json",               action='store_true', help="Print the JSON messages that the ct6_db_store instance already running receives from CT6 units, until CTRL C is pressed. The JSON is indented on a terminal, or one message per line if piped or redirected to a file. The database and the CT6 units are not accessed.")
 
         parser.add_argument("--show_dbs",           help="Show all the databases on the MySQL server.", action="store_true", default=False)
         parser.add_argument("--show_tables",        help="Show all the database tables for the configured database on the MySQL server.", action="store_true", default=False)

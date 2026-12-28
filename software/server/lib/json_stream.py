@@ -207,9 +207,18 @@ class JSONStreamClient(object):
             sock.close()
 
 
+def _pretty(line):
+    """@return A JSON message indented over several lines (unchanged if it's not valid JSON)."""
+    try:
+        return json.dumps(json.loads(line), indent=4, ensure_ascii=False)
+    except ValueError:
+        return line
+
+
 def print_json_stream(address, port, out, retry_secs=5):
-    """@brief Print each message to out, one JSON object per line, until CTRL C is pressed or out is
-              closed. Reconnects if the collector is stopped and started. Status goes to stderr.
+    """@brief Print each message to out until CTRL C is pressed or out is closed. On a terminal the
+              JSON is indented so that it's easy to read. If out is a pipe or a file each message is
+              one line, so that it's easy for other programs to process. Reconnects if the collector is stopped and started. Status goes to stderr.
        @param address The address of the machine running the collector.
        @param port The JSON server's TCP port.
        @param out The stream to write to (normally stdout)."""
@@ -220,6 +229,7 @@ def print_json_stream(address, port, out, retry_secs=5):
         status("The JSON server is disabled (JSON_SERVER_PORT = 0 in the configuration).")
         return
     client = JSONStreamClient(address, port)
+    pretty = out.isatty()
     waiting = False
     while True:
         try:
@@ -235,7 +245,7 @@ def print_json_stream(address, port, out, retry_secs=5):
         try:
             for line in client.lines():
                 try:
-                    out.write(line + "\n")
+                    out.write((_pretty(line) if pretty else line) + "\n")
                     out.flush()
                 except BrokenPipeError:
                     # E.g. piped into head. Stop Python complaining when it flushes stdout on exit.

@@ -482,7 +482,7 @@ def main():
         parser.add_argument("--show_tables",        help="Show all the database tables.", action="store_true", default=False)
 
         parser.add_argument("-s", "--show",         help="Show CT6 JSON data received.", action="store_true", default=False)
-        parser.add_argument("--json",               help="Print the JSON messages that the ct6_app instance already running receives from CT6 units, one per line, until CTRL C is pressed. The database and the CT6 units are not accessed.", action="store_true", default=False)
+        parser.add_argument("--json",               help="Print the JSON messages that the ct6_app instance already running receives from CT6 units, until CTRL C is pressed. The JSON is indented on a terminal, or one message per line if piped or redirected to a file. The database and the CT6 units are not accessed.", action="store_true", default=False)
         parser.add_argument("-i", "--include",      help="A comma separated list of IP addresses of CT6 units to include in the data collection. If omitted all CT6 units found are included.")
         parser.add_argument("-e", "--exclude",      help="A comma separated list of IP addresses of CT6 units to exclude from data collection.  If omitted no CT6 units are excluded.")
 

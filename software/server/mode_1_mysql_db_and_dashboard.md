@@ -92,7 +92,8 @@ To see the JSON messages received from the CT6 units, leave ct6_db_store running
 ct6_db_store --json
 ```
 
-Each message is printed on one line until CTRL C is pressed. Only the JSON messages are sent to stdout, so the output can be piped to other programs,
+The messages are printed, indented to make them easy to read, until CTRL C is pressed. If the output is piped to another program or redirected to a file, each
+message is on one line instead. Only the JSON messages are sent to stdout,
 E.G to see the active power on CT1 of each unit
 
 ```
